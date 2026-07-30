@@ -1,4 +1,4 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use rusqlite::params;
 
 pub fn get_db_path(app_handle: &AppHandle) -> String {

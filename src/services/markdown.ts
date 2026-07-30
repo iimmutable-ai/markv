@@ -3,11 +3,17 @@ import markdownItFootnote from 'markdown-it-footnote'
 import markdownItTaskLists from 'markdown-it-task-lists'
 import * as markdownItEmoji from 'markdown-it-emoji'
 import markdownItAnchor from 'markdown-it-anchor'
-import markdownItTocDoneRight from 'markdown-it-toc-done-right'
+import * as markdownItTocDoneRightImport from 'markdown-it-toc-done-right'
 import { getHighlighter, type Highlighter } from 'shiki'
 import katex from 'katex'
 import mermaid from 'mermaid'
 import DOMPurify from 'dompurify'
+
+// Some markdown-it plugins are CommonJS and their default export may be
+// nested under `.default` when imported via Vite/ESM. Normalize them.
+const markdownItTocDoneRight: any =
+  (markdownItTocDoneRightImport as any).default ||
+  (markdownItTocDoneRightImport as any)
 
 // Initialize Shiki highlighter
 let shikiHighlighter: Highlighter | null = null
@@ -42,15 +48,28 @@ const md = new MarkdownIt({
   breaks: false,
 })
 
-// Plugins
-md.use(markdownItFootnote)
-md.use(markdownItTaskLists, { enabled: true, label: true })
-md.use(markdownItEmoji)
-md.use(markdownItAnchor, {
-  permalink: (md as any).permalink || true,
+// Safely register plugins — a single bad plugin must never crash the app.
+function safeUse(plugin: any, opts?: any) {
+  // Normalize CJS/ESM interop: default export may be under .default
+  const resolved = (plugin && typeof plugin === 'object' && 'default' in plugin) ? plugin.default : plugin
+  if (typeof resolved !== 'function') {
+    console.warn('Skipped non-callable markdown-it plugin:', resolved)
+    return
+  }
+  try {
+    md.use(resolved as any, opts)
+  } catch (e) {
+    console.warn('Failed to register markdown-it plugin:', e)
+  }
+}
+
+safeUse(markdownItFootnote)
+safeUse(markdownItTaskLists, { enabled: true, label: true })
+safeUse(markdownItEmoji)
+safeUse(markdownItAnchor, {
   level: [1, 2, 3, 4],
 })
-md.use(markdownItTocDoneRight, {
+safeUse(markdownItTocDoneRight, {
   level: [1, 2, 3],
   listType: 'ul',
   containerClass: 'table-of-contents',

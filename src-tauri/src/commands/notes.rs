@@ -1,5 +1,4 @@
-use tauri::{AppHandle, State};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 use rusqlite::params;
 use crate::models::note::Note;
 

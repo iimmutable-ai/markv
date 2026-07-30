@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useFileStore } from '@/stores/files'
 import { useAppStore } from '@/stores/app'
+import { useEditorStore } from '@/stores/editor'
 import { open } from '@tauri-apps/plugin-dialog'
-import ProjectList from './ProjectList.vue'
-import FileTree from './FileTree.vue'
 import SearchBar from './SearchBar.vue'
+import FileTreeItem from './FileTreeItem.vue'
+import { fileSystem } from '@/services/fileSystem'
+import {
+  Folder, FolderOpen, X, ChevronRight, ChevronDown,
+  Plus,
+} from 'lucide-vue-next'
 
 const fileStore = useFileStore()
 const appStore = useAppStore()
+const editorStore = useEditorStore()
 const isAddingProject = ref(false)
+const confirmingClose = ref<string | null>(null)
 
 async function handleAddProject() {
   isAddingProject.value = true
@@ -29,6 +36,44 @@ async function handleAddProject() {
     isAddingProject.value = false
   }
 }
+
+function selectProject(path: string) {
+  fileStore.setActiveProject(path)
+}
+
+function toggleProject(path: string) {
+  fileStore.toggleProjectExpand(path)
+}
+
+function requestClose(path: string) {
+  confirmingClose.value = path
+}
+
+function confirmClose(path: string) {
+  fileStore.removeProject(path)
+  confirmingClose.value = null
+}
+
+function cancelClose() {
+  confirmingClose.value = null
+}
+
+async function handleFileClick(path: string) {
+  if (fileSystem.isMarkdownFile(path)) {
+    appStore.setActiveFile(path)
+    await editorStore.loadFile(path)
+    appStore.setViewMode('view')
+  }
+}
+
+// Per-project computed filtered trees — keyed by project path
+const projectTrees = computed(() => {
+  const trees: Record<string, ReturnType<typeof fileStore.getFilteredTreeForProject>> = {}
+  for (const project of fileStore.projects) {
+    trees[project.path] = fileStore.getFilteredTreeForProject(project.path)
+  }
+  return trees
+})
 </script>
 
 <template>
@@ -42,22 +87,78 @@ async function handleAddProject() {
       <button
         class="btn-add-project"
         title="Add Project"
+        :disabled="isAddingProject"
         @click="handleAddProject"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
+        <Plus :size="16" />
       </button>
     </header>
 
     <!-- Search -->
     <SearchBar />
 
-    <!-- Project List / File Tree -->
+    <!-- Project List with inline file trees -->
     <div class="drawer-content">
-      <ProjectList />
-      <FileTree />
+      <div v-if="fileStore.projects.length > 0" class="project-list">
+        <div
+          v-for="project in fileStore.projects"
+          :key="project.path"
+          class="project-row"
+        >
+          <!-- Project header row -->
+          <div
+            class="project-header"
+            :class="{ active: fileStore.activeProject === project.path }"
+            :title="project.path"
+          >
+            <!-- Expand/collapse chevron -->
+            <span class="expand-icon" @click.stop="toggleProject(project.path)">
+              <ChevronDown v-if="fileStore.isProjectExpanded(project.path)" :size="12" />
+              <ChevronRight v-else :size="12" />
+            </span>
+
+            <!-- Project folder icon + name (click to activate + toggle) -->
+            <div class="project-label" @click="selectProject(project.path)">
+              <FolderOpen v-if="fileStore.isProjectExpanded(project.path)" :size="14" class="project-icon" />
+              <Folder v-else :size="14" class="project-icon" />
+              <span class="project-name">{{ project.name }}</span>
+            </div>
+
+            <!-- Close button: appears on hover -->
+            <button
+              v-if="confirmingClose !== project.path"
+              class="btn-close"
+              :title="'Close ' + project.name"
+              @click.stop="requestClose(project.path)"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+
+          <!-- Close confirmation bar -->
+          <div v-if="confirmingClose === project.path" class="confirm-bar">
+            <span class="confirm-text">Close project?</span>
+            <button class="btn-confirm" @click.stop="confirmClose(project.path)">Close</button>
+            <button class="btn-cancel" @click.stop="cancelClose">Cancel</button>
+          </div>
+
+          <!-- File tree for this project (nested under the project row) -->
+          <div v-if="fileStore.isProjectExpanded(project.path)" class="project-files">
+            <FileTreeItem
+              v-for="item in projectTrees[project.path]"
+              :key="item.path"
+              :item="item"
+              :depth="1"
+              :active-file="appStore.activeFile"
+              @file-click="handleFileClick"
+            />
+            <div v-if="projectTrees[project.path].length === 0" class="empty-tree">
+              No files found
+            </div>
+          </div>
+        </div>
+      </div>
+
     </div>
 
     <!-- Drawer Footer -->
@@ -152,12 +253,174 @@ async function handleAddProject() {
   color: white;
 }
 
+.btn-add-project:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .drawer-content {
   flex: 1;
   overflow-y: auto;
   padding: 8px 0;
 }
 
+/* Project list */
+.project-list {
+  padding: 4px 8px;
+}
+
+.project-row {
+  margin-bottom: 2px;
+}
+
+.project-header {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.project-header:hover {
+  background: var(--accent-subtle);
+  color: var(--text-primary);
+}
+
+.project-header.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.project-header.active .project-icon {
+  color: var(--accent);
+}
+
+/* Expand/collapse chevron */
+.project-header .expand-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  margin-right: 2px;
+}
+
+.project-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.project-icon {
+  flex-shrink: 0;
+}
+
+.project-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Close button */
+.btn-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: all 0.2s;
+}
+
+.project-header:hover .btn-close {
+  opacity: 1;
+}
+
+.btn-close:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+
+/* Close confirmation bar */
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 2px 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm);
+}
+
+.confirm-text {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.btn-confirm,
+.btn-cancel {
+  padding: 3px 10px;
+  border: none;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-confirm {
+  background: #ef4444;
+  color: white;
+}
+
+.btn-confirm:hover {
+  background: #dc2626;
+}
+
+.btn-cancel {
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.btn-cancel:hover {
+  color: var(--text-primary);
+  background: var(--code-bg);
+}
+
+/* File tree nested under project */
+.project-files {
+  overflow: hidden;
+}
+
+.empty-tree {
+  padding: 8px 24px 8px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* Drawer Footer */
 .drawer-footer {
   display: flex;
   align-items: center;
