@@ -30,3 +30,9 @@ fuzzy-matcher = "0.3"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true
